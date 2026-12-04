@@ -9,7 +9,8 @@ cap = cv2.VideoCapture("prácticaautopilot.mp4") # crea un objeto de captura de 
 ANCHO, ALTO = 640, 360 
 # Define el tamaño estándar al que se redimensionarán los fotogramas del video para procesarlos más rápido.
 vertices = np.array([[(330, 270), (520, 270), (420, 150), (260, 150)]], dtype=np.int32)
-# Define las coordenadas (x, y) de los 4 puntos que forman un polígono (un trapecio). Este polígono delimita la zona de la carretera donde esperamos encontrar las líneas del carril, ignorando el cielo, los árboles o los autos alrededor.
+# Define las coordenadas (x, y) de los 4 puntos que forman un polígono (un trapecio). 
+# Este polígono delimita la zona de la carretera donde esperamos encontrar las líneas del carril, ignorando el cielo, los árboles o los autos alrededor.
 # Básicamente, vertices del trapecio que representa región de interés
 
 mascara = np.zeros((ALTO, ANCHO), dtype=np.uint8)
