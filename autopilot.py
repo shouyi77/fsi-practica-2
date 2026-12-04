@@ -86,8 +86,8 @@ while True: # bucle principal para procesar el video (fotograma por fotograma)
     # Pausa la ejecución durante 5 milisegundos por fotograma y espera a que presiones una tecla.
     # Si presionas la tecla ESC (cuyo código ASCII es 27), el bucle se rompe para cerrar el programa.
 
-cap.release()
-cv2.destroyAllWindows()
+cap.release() # libera el archivo de video para que el sistema deje de usarlo
+cv2.destroyAllWindows() # cierra las ventanas emergentes que abrió OpenCV
 
 # Seguimiento, por ejemplo usar coordenadas de frame anterior y distancia euclidea a los puntos de 
 # los frames siguientes para determinar que distancia euclidea es menor 
