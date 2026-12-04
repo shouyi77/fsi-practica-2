@@ -8,7 +8,7 @@ cap = cv2.VideoCapture("prácticaautopilot.mp4") # crea un objeto de captura de 
 
 ANCHO, ALTO = 640, 360 
 # Define el tamaño estándar al que se redimensionarán los fotogramas del video para procesarlos más rápido.
-vertices = np.array([[(330, 270), (520, 270), (420, 150), (260, 150)]], dtype=np.int32)
+vertices = np.array([[(390, 290), (610, 290), (470, 185), (340, 185)]], dtype=np.int32)
 # Define las coordenadas (x, y) de los 4 puntos que forman un polígono (un trapecio). Este polígono delimita la zona de la carretera donde esperamos encontrar las líneas del carril, ignorando el cielo, los árboles o los autos alrededor.
 # Básicamente, vertices del trapecio que representa región de interés
 
@@ -17,6 +17,13 @@ mascara = np.zeros((ALTO, ANCHO), dtype=np.uint8)
 cv2.fillPoly(mascara, vertices, 255) 
 # Rellena con color blanco (255) el interior del polígono definido por los vértices anteriores dentro de esa imagen negra. 
 # Esto servirá como filtro (máscara) para quedarnos únicamente con lo que ocurra dentro de ese trapecio.
+
+ultima_recta = None
+suavizado = 0.25
+estado_seguimiento = "SIN REFERENCIA"
+frames_perdidos = 0
+limite_perdida = 30
+distancia_maxima = 90
 
 while True: # bucle principal para procesar el video (fotograma por fotograma)
     ret, frame = cap.read() # ret guarda True si la lectura fue exitosa, False si el video terminó
@@ -32,9 +39,9 @@ while True: # bucle principal para procesar el video (fotograma por fotograma)
     # Aplica un filtro de desenfoque Gaussiano, elimina el ruido visual
     # Para no confundir al detector de bordes
     
-    bordes = cv2.Canny(suave, 100, 200) # toda la imagen en negro, menos los bordes en blanco
+    bordes = cv2.Canny(suave, 70, 160) # toda la imagen en negro, menos los bordes en blanco
     # Algoritmo de Canny para detectar cambios bruscos de intensidad en la imagen (BORDES). 
-    # Los valores 100 y 200 son los umbrales mínimo y máximo para aceptar un borde.
+    # Los valores 70 y 160 son los umbrales mínimo y máximo para aceptar un borde.
     bordes = cv2.bitwise_and(bordes, mascara)
     # operación lógica "Y" bit a bit entre la imagen de bordes y la máscara poligonal que creamos al inicio
     # solo se conservan los bordes que están dentro del trapecio de la carretera, todo lo demás negro
@@ -54,6 +61,8 @@ while True: # bucle principal para procesar el video (fotograma por fotograma)
     cv2.polylines(vista, vertices, True, (255, 160, 0), 2)
     # Dibuja el polígono de la máscara sobre la vista, en azul, lo que vemos encima del video
 
+    candidatos = []
+
     if lineas is not None: # si existen o no líneas detectadas
         for x1, y1, x2, y2 in lineas.reshape(-1, 4):
             # Recorre cada una de las líneas detectadas, extrayendo sus puntos de inicio (x1, y1) y fin (x2, y2)
@@ -69,11 +78,87 @@ while True: # bucle principal para procesar el video (fotograma por fotograma)
                 # Filtra las líneas según su pendiente y ángulo. 
                 # Busca líneas diagonales que tengan una inclinación lógica para un carril (entre 20 y 80 grados)
 
-                color = (0, 255, 0) # Si es línea de carril válida, VERDE
-            else:
-                color = (0, 0, 255) # Si es línea no válida, ROJO
-            cv2.line(vista, (x1, y1), (x2, y2), color, 2)
-            # Dibuja la línea sobre la imagen vista con el color correspondiente y un grosor de 2
+                if dy != 0:
+                    m_segmento, b_segmento = np.polyfit([y1, y2], [x1, x2], 1)
+                    longitud = np.hypot(dx, dy)
+                    candidatos.append((m_segmento, b_segmento, longitud, x1, y1, x2, y2))
+                
+    xs = []
+    ys = []
+                    
+    if candidatos:
+        if ultima_recta is None:
+            candidato_elegido = max(
+                candidatos,
+                key=lambda candidato: candidato[0] * 290 + candidato[1]
+            )
+            distancia = 0
+        else:
+            m_anterior, b_anterior = ultima_recta
+            x_anterior_superior = m_anterior * 185 + b_anterior
+            x_anterior_inferior = m_anterior * 290 + b_anterior
+                    
+            candidato_elegido = min(
+                candidatos,
+                key=lambda candidato: (
+                    np.hypot(
+                        candidato[0] * 185 + candidato[1] - x_anterior_superior,
+                        candidato[0] * 290 + candidato[1] - x_anterior_inferior
+                    )
+                )
+            )
+            distancia = np.hypot(
+                candidato_elegido[0] * 185 + candidato_elegido[1] - x_anterior_superior,
+                candidato_elegido[0] * 290 + candidato_elegido[1] - x_anterior_inferior
+            )
+
+        if ultima_recta is None or distancia <= distancia_maxima:
+            m_elegido, b_elegido = candidato_elegido[0], candidato_elegido[1]
+
+            for m_segmento, b_segmento, longitud, x1, y1, x2, y2 in candidatos:
+                diferencia_superior = abs(
+                    (m_segmento * 185 + b_segmento) - (m_elegido * 185 + b_elegido)
+                )
+                diferencia_inferior = abs(
+                    (m_segmento * 290 + b_segmento) - (m_elegido * 290 + b_elegido)
+                )
+                if diferencia_superior < 35 and diferencia_inferior < 35:
+                    xs.extend([x1, x2])
+                    ys.extend([y1, y2])
+
+    if len(xs) >= 2:
+        m, b = np.polyfit(ys, xs, 1)
+        recta_actual = np.array([m, b])
+        if ultima_recta is None:
+            ultima_recta = recta_actual
+            estado_seguimiento = "DETECTADA"
+        else:
+            ultima_recta = (1 - suavizado) * ultima_recta + suavizado * recta_actual
+            estado_seguimiento = "DETECTADA"
+        frames_perdidos = 0
+    else:
+        estado_seguimiento = "ESTIMADA"
+        frames_perdidos += 1
+
+    if frames_perdidos >= limite_perdida:
+        ultima_recta = None
+        frames_perdidos = 0
+        estado_seguimiento = "SIN REFERENCIA"
+
+    if ultima_recta is not None:
+        m, b = ultima_recta
+        y1_dibujo = 290
+        y2_dibujo = 185
+        x1_dibujo = int(m * y1_dibujo + b)
+        x2_dibujo = int(m * y2_dibujo + b)
+        cv2.line(vista, (x1_dibujo, y1_dibujo), (x2_dibujo, y2_dibujo), (0, 255, 0), 4)
+        if estado_seguimiento == "DETECTADA":
+            cv2.putText(vista, estado_seguimiento, (20, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+        else:
+            cv2.putText(vista, estado_seguimiento, (20, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+
 
     cv2.imshow("vista", vista) # Muestra en "vista" el resultado final con trapecio y líneas en verde y rojo
     cv2.imshow("bordes", bordes)
